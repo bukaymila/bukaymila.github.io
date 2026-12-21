@@ -231,6 +231,17 @@
         }
         .action-btn.add-chart:hover { opacity: 0.85; }
 
+        .export-format-select {
+            padding: 8px 10px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-strong);
+            background: var(--surface);
+            color: var(--ink);
+            font-size: 0.85rem;
+            font-weight: 500;
+            cursor: pointer;
+        }
+
         .scroll-container {
             overflow-x: auto;
             overflow-y: visible;
@@ -596,7 +607,12 @@
     </div>
 
     <div class="action-bar">
-        <button id="exportAllBtn" class="action-btn export-all">📸 Export All (Stacked PNG)</button>
+        <label for="exportFormat" style="font-size:0.8rem; font-weight:600; color: var(--ink-muted);">📤 Export format:</label>
+        <select id="exportFormat" class="export-format-select">
+            <option value="png">PNG (raster)</option>
+            <option value="svg">SVG (vector, PowerPoint-friendly)</option>
+        </select>
+        <button id="exportAllBtn" class="action-btn export-all">📸 Export All (Stacked)</button>
         <button id="addChartBtn" class="action-btn add-chart">➕ Add New Chart</button>
     </div>
 
@@ -813,7 +829,7 @@
         header.className = 'chart-header';
         header.innerHTML = '<input type="text" class="chart-title-input" value="' + escapeHtml(chart.title) + '">' +
             '<div class="chart-actions">' +
-            '<button class="icon-btn export-chart" title="Export High-Quality PNG">📸 Export</button>' +
+            '<button class="icon-btn export-chart" title="Export High-Quality Image">📸 Export</button>' +
             '<button class="icon-btn delete-btn" title="Delete Chart">🗑️</button>' +
             '</div>';
 
@@ -911,7 +927,10 @@
         card.appendChild(canvasWrapper);
 
         header.querySelector('.chart-title-input').addEventListener('change', (e) => { chart.title = e.target.value; updateChart(chart.id); });
-        header.querySelector('.export-chart').addEventListener('click', () => exportSingleChartHighQuality(chart.id));
+        header.querySelector('.export-chart').addEventListener('click', () => {
+            if (currentExportFormat() === 'svg') exportSingleChartSVG(chart.id);
+            else exportSingleChartHighQuality(chart.id);
+        });
         header.querySelector('.delete-btn').addEventListener('click', () => {
             if (confirm('Delete chart "' + chart.title + '"?')) {
                 chart.series.forEach(s => { if (!availableSeries.find(as => as.id === s.id)) availableSeries.push(s); });
@@ -1005,7 +1024,6 @@
 
         const pointSize = chart.pointSize !== undefined ? chart.pointSize : globalPointSize;
         const isNumeric = chart.useNumericX === true;
-        const decimate = chart.decimate || 1;
 
         const datasets = chart.series.map(s => {
             const xData = s.xData || [];
@@ -1213,6 +1231,16 @@
         renderAllCharts();
     }
 
+    // ============================================================
+    // EXPORT FORMAT SWITCH
+    // ============================================================
+    function currentExportFormat() {
+        return document.getElementById('exportFormat').value;
+    }
+
+    // ============================================================
+    // PNG EXPORT (existing)
+    // ============================================================
     async function exportSingleChartHighQuality(chartId) {
         const chart = chartsData.find(c => c.id === chartId);
         if (!chart || !chartInstances[chartId]) return;
@@ -1306,6 +1334,347 @@
         });
     }
 
+    // ============================================================
+    // SVG EXPORT — vector, PowerPoint-friendly
+    // ============================================================
+    function svgEscape(s) {
+        return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+    function svgNum(n) {
+        const v = Math.round(n * 100) / 100;
+        return v === 0 ? '0' : v.toString();
+    }
+
+    // Emit a single point shape centered at (cx, cy) with radius r.
+    function svgShape(shape, cx, cy, r, color) {
+        if (shape === 'circle') {
+            return '<circle cx="' + svgNum(cx) + '" cy="' + svgNum(cy) +
+                '" r="' + svgNum(r) + '" fill="' + color + '" stroke="' + color + '"/>';
+        } else if (shape === 'rect') {
+            return '<rect x="' + svgNum(cx - r) + '" y="' + svgNum(cy - r) +
+                '" width="' + svgNum(2 * r) + '" height="' + svgNum(2 * r) +
+                '" fill="' + color + '" stroke="' + color + '"/>';
+        } else if (shape === 'rectRot') {
+            const d = r * 1.4;
+            return '<polygon points="' +
+                svgNum(cx) + ',' + svgNum(cy - d) + ' ' +
+                svgNum(cx + d) + ',' + svgNum(cy) + ' ' +
+                svgNum(cx) + ',' + svgNum(cy + d) + ' ' +
+                svgNum(cx - d) + ',' + svgNum(cy) +
+                '" fill="' + color + '" stroke="' + color + '"/>';
+        } else if (shape === 'triangle') {
+            return '<polygon points="' +
+                svgNum(cx) + ',' + svgNum(cy - r * 1.3) + ' ' +
+                svgNum(cx + r * 1.1) + ',' + svgNum(cy + r * 0.9) + ' ' +
+                svgNum(cx - r * 1.1) + ',' + svgNum(cy + r * 0.9) +
+                '" fill="' + color + '" stroke="' + color + '"/>';
+        } else if (shape === 'cross') {
+            return '<line x1="' + svgNum(cx - r) + '" y1="' + svgNum(cy) +
+                '" x2="' + svgNum(cx + r) + '" y2="' + svgNum(cy) +
+                '" stroke="' + color + '" stroke-width="2"/>' +
+                '<line x1="' + svgNum(cx) + '" y1="' + svgNum(cy - r) +
+                '" x2="' + svgNum(cx) + '" y2="' + svgNum(cy + r) +
+                '" stroke="' + color + '" stroke-width="2"/>';
+        }
+        // fallback
+        return '<circle cx="' + svgNum(cx) + '" cy="' + svgNum(cy) +
+            '" r="' + svgNum(r) + '" fill="' + color + '" stroke="' + color + '"/>';
+    }
+
+    // Build the inner content of an SVG matching the current Chart.js render.
+    function buildChartSVGInner(chartId) {
+        const chart = chartsData.find(c => c.id === chartId);
+        const inst = chartInstances[chartId];
+        if (!chart || !inst) return null;
+
+        const W = inst.width;
+        const H = inst.height;
+        const area = inst.chartArea;
+        const xScale = inst.scales.x;
+        const yScale = inst.scales.y;
+        const isNumeric = chart.useNumericX === true;
+        const pointSize = chart.pointSize !== undefined ? chart.pointSize : globalPointSize;
+        const decimate = chart.decimate || 1;
+
+        const parts = [];
+
+        // clip region matching chartArea (keeps zoomed-in / min-max viewport exact)
+        parts.push('<defs><clipPath id="plotClip_' + chartId + '">' +
+            '<rect x="' + svgNum(area.left) + '" y="' + svgNum(area.top) + '" ' +
+            'width="' + svgNum(area.right - area.left) + '" height="' + svgNum(area.bottom - area.top) + '"/>' +
+            '</clipPath></defs>');
+
+        // ---- Grid lines ----
+        parts.push('<g stroke="#e9ecef" stroke-width="1" fill="none">');
+        if (yScale && yScale.ticks) {
+            yScale.ticks.forEach(t => {
+                const px = yScale.getPixelForValue(t.value);
+                if (px >= area.top - 0.5 && px <= area.bottom + 0.5) {
+                    parts.push('<line x1="' + svgNum(area.left) + '" y1="' + svgNum(px) +
+                        '" x2="' + svgNum(area.right) + '" y2="' + svgNum(px) + '"/>');
+                }
+            });
+        }
+        if (xScale && xScale.ticks) {
+            xScale.ticks.forEach(t => {
+                const px = xScale.getPixelForValue(t.value);
+                if (px >= area.left - 0.5 && px <= area.right + 0.5) {
+                    parts.push('<line x1="' + svgNum(px) + '" y1="' + svgNum(area.top) +
+                        '" x2="' + svgNum(px) + '" y2="' + svgNum(area.bottom) + '"/>');
+                }
+            });
+        }
+        parts.push('</g>');
+
+        // ---- Axes ----
+        parts.push('<g stroke="#94a3b8" stroke-width="1" fill="none">');
+        parts.push('<line x1="' + svgNum(area.left) + '" y1="' + svgNum(area.top) +
+            '" x2="' + svgNum(area.left) + '" y2="' + svgNum(area.bottom) + '"/>');
+        parts.push('<line x1="' + svgNum(area.left) + '" y1="' + svgNum(area.bottom) +
+            '" x2="' + svgNum(area.right) + '" y2="' + svgNum(area.bottom) + '"/>');
+        parts.push('</g>');
+
+        // ---- Tick labels ----
+        parts.push('<g fill="#475569" font-size="11" font-family="Arial, Helvetica, sans-serif">');
+        if (yScale && yScale.ticks) {
+            yScale.ticks.forEach(t => {
+                const px = yScale.getPixelForValue(t.value);
+                if (px >= area.top - 0.5 && px <= area.bottom + 0.5) {
+                    parts.push('<text x="' + svgNum(area.left - 6) + '" y="' + svgNum(px + 4) +
+                        '" text-anchor="end">' + svgEscape(t.label) + '</text>');
+                }
+            });
+        }
+        if (xScale && xScale.ticks) {
+            xScale.ticks.forEach(t => {
+                const px = xScale.getPixelForValue(t.value);
+                if (px >= area.left - 0.5 && px <= area.right + 0.5) {
+                    parts.push('<text x="' + svgNum(px) + '" y="' + svgNum(area.bottom + 16) +
+                        '" text-anchor="middle">' + svgEscape(t.label) + '</text>');
+                }
+            });
+        }
+        parts.push('</g>');
+
+        // ---- Axis titles ----
+        const finalXTitle = (chart.xTitle && chart.xTitle !== 'X Axis') ? chart.xTitle : (globalXTitle || chart.xTitle || 'X Axis');
+        const finalYTitle = (chart.yTitle && chart.yTitle !== 'Y Axis') ? chart.yTitle : (globalYTitle || chart.yTitle || 'Y Axis');
+        parts.push('<text x="' + svgNum((area.left + area.right) / 2) + '" y="' + svgNum(H - 6) +
+            '" text-anchor="middle" font-size="12" fill="#1e293b" font-family="Arial, Helvetica, sans-serif">' +
+            svgEscape(finalXTitle) + '</text>');
+        const yTitleX = 14;
+        const yTitleY = (area.top + area.bottom) / 2;
+        parts.push('<text x="' + svgNum(yTitleX) + '" y="' + svgNum(yTitleY) +
+            '" text-anchor="middle" font-size="12" fill="#1e293b" font-family="Arial, Helvetica, sans-serif" ' +
+            'transform="rotate(-90 ' + svgNum(yTitleX) + ' ' + svgNum(yTitleY) + ')">' +
+            svgEscape(finalYTitle) + '</text>');
+
+        // ---- Series (clipped to plot area) ----
+        parts.push('<g clip-path="url(#plotClip_' + chartId + ')">');
+        chart.series.forEach(s => {
+            const xData = s.xData || [];
+            const pts = [];
+            for (let i = 0; i < s.data.length; i++) {
+                const y = s.data[i];
+                if (y === null || y === undefined) continue;
+                let rawX = xData[i] !== undefined ? xData[i] : i;
+                let xp;
+                if (isNumeric) {
+                    xp = xScale.getPixelForValue(parseFloat(rawX));
+                } else {
+                    xp = xScale.getPixelForValue(rawX);
+                }
+                const yp = yScale.getPixelForValue(y);
+                if (!isFinite(xp) || !isFinite(yp)) continue;
+                pts.push({ x: xp, y: yp, i });
+            }
+            if (pts.length === 0) return;
+
+            // Polyline path (straight segments — robust in PowerPoint)
+            const d = pts.map((p, idx) => (idx === 0 ? 'M' : 'L') + svgNum(p.x) + ' ' + svgNum(p.y)).join(' ');
+            parts.push('<path d="' + d + '" fill="none" stroke="' + s.color +
+                '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>');
+
+            // Points
+            if (pointSize > 0) {
+                pts.forEach((p, idx) => {
+                    if (decimate > 1 && idx % decimate !== 0) return;
+                    parts.push(svgShape(s.pointShape || 'circle', p.x, p.y, pointSize, s.color));
+                });
+            }
+        });
+        parts.push('</g>');
+
+        // ---- Reference lines (clipped) ----
+        if (chart.referenceLines && chart.referenceLines.length) {
+            parts.push('<g clip-path="url(#plotClip_' + chartId + ')" stroke="#000000" stroke-width="2" stroke-dasharray="6,4">');
+            chart.referenceLines.forEach(ref => {
+                if (ref.type === 'y') {
+                    const px = yScale.getPixelForValue(ref.value);
+                    if (px >= area.top - 0.5 && px <= area.bottom + 0.5) {
+                        parts.push('<line x1="' + svgNum(area.left) + '" y1="' + svgNum(px) +
+                            '" x2="' + svgNum(area.right) + '" y2="' + svgNum(px) + '"/>');
+                    }
+                } else {
+                    let xp = null;
+                    if (isNumeric) {
+                        xp = xScale.getPixelForValue(ref.value);
+                    } else if (chart.series.length) {
+                        const xd = chart.series[0].xData || [];
+                        let li = xd.indexOf(String(ref.value));
+                        if (li === -1) {
+                            const nv = parseFloat(ref.value);
+                            if (!isNaN(nv)) li = xd.indexOf(nv);
+                        }
+                        if (li !== -1) xp = xScale.getPixelForValue(li);
+                    }
+                    if (xp !== null && xp >= area.left - 0.5 && xp <= area.right + 0.5) {
+                        parts.push('<line x1="' + svgNum(xp) + '" y1="' + svgNum(area.top) +
+                            '" x2="' + svgNum(xp) + '" y2="' + svgNum(area.bottom) + '"/>');
+                    }
+                }
+            });
+            parts.push('</g>');
+        }
+
+        // ---- Legend (horizontal row at top, matching Chart.js usePointStyle) ----
+        if (chart.series.length) {
+            const fontSize = 12;
+            const boxSize = 12;         // swatch box (same as legend.labels.boxWidth)
+            const itemGap = 16;         // gap between items
+            const swatchTextGap = 6;    // gap between swatch and its label
+            const maxRowWidth = area.right - area.left;
+            const rowHeight = 22;
+            const legendTop = 8;
+
+            // Measure text widths using an offscreen 2D context with the same font
+            const measureCanvas = document.createElement('canvas');
+            const mctx = measureCanvas.getContext('2d');
+            mctx.font = fontSize + 'px Arial, Helvetica, sans-serif';
+
+            // Build legend items with measured widths
+            const items = chart.series.map(s => {
+                const label = s.name || 'Unnamed';
+                const textW = mctx.measureText(label).width;
+                return {
+                    label,
+                    color: s.color,
+                    shape: s.pointShape || 'circle',
+                    textW,
+                    itemW: boxSize + swatchTextGap + textW
+                };
+            });
+
+            // Lay out into rows, wrapping when exceeding plot width
+            const rows = [];
+            let currentRow = [];
+            let currentRowW = 0;
+            items.forEach(it => {
+                const needed = currentRow.length === 0 ? it.itemW : itemGap + it.itemW;
+                if (currentRow.length > 0 && currentRowW + needed > maxRowWidth) {
+                    rows.push({ items: currentRow, width: currentRowW });
+                    currentRow = [it];
+                    currentRowW = it.itemW;
+                } else {
+                    currentRow.push(it);
+                    currentRowW += needed;
+                }
+            });
+            if (currentRow.length) rows.push({ items: currentRow, width: currentRowW });
+
+            // Draw legend rows, centered horizontally on the plot
+            const plotCenterX = (area.left + area.right) / 2;
+            parts.push('<g font-size="' + fontSize + '" fill="#1e293b" font-family="Arial, Helvetica, sans-serif">');
+            rows.forEach((row, rowIdx) => {
+                const yBase = legendTop + rowIdx * rowHeight + rowHeight / 2;
+                let x = plotCenterX - row.width / 2;
+                row.items.forEach((it, idx) => {
+                    if (idx > 0) x += itemGap;
+                    const cx = x + boxSize / 2;
+                    const cy = yBase;
+                    const r = boxSize / 2;
+
+                    // Swatch uses the series' point shape (matches usePointStyle)
+                    parts.push(svgShape(it.shape, cx, cy, r, it.color));
+
+                    // Label text
+                    parts.push('<text x="' + svgNum(x + boxSize + swatchTextGap) + '" y="' + svgNum(yBase + fontSize * 0.35) +
+                        '" text-anchor="start">' + svgEscape(it.label) + '</text>');
+
+                    x += it.itemW;
+                });
+            });
+            parts.push('</g>');
+        }
+
+        return { width: W, height: H, inner: parts.join('\n') };
+    }
+
+    function exportSingleChartSVG(chartId) {
+        const chart = chartsData.find(c => c.id === chartId);
+        const built = buildChartSVGInner(chartId);
+        if (!chart || !built) return;
+
+        const titleH = 44;
+        const final = '<svg xmlns="http://www.w3.org/2000/svg" ' +
+            'width="' + built.width + '" height="' + (built.height + titleH) + '" ' +
+            'viewBox="0 0 ' + built.width + ' ' + (built.height + titleH) + '" ' +
+            'font-family="Arial, Helvetica, sans-serif">\n' +
+            '<rect x="0" y="0" width="' + built.width + '" height="' + (built.height + titleH) + '" fill="#ffffff"/>\n' +
+            '<text x="' + (built.width / 2) + '" y="' + (titleH / 2 + 6) + '" text-anchor="middle" ' +
+            'font-size="20" font-weight="bold" fill="#1e293b">' + svgEscape(chart.title) + '</text>\n' +
+            '<g transform="translate(0, ' + titleH + ')">\n' + built.inner + '\n</g>\n' +
+            '</svg>';
+
+        const blob = new Blob([final], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.download = chart.title.replace(/[^a-z0-9]/gi, '_') + '.svg';
+        a.href = url;
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
+    function exportAllChartsSVG() {
+        if (chartsData.length === 0) { alert("No charts to export"); return; }
+        const titleH = 44, spacing = 24;
+        const blocks = [];
+        let maxW = 0;
+        let totalH = spacing;
+        for (const chart of chartsData) {
+            const built = buildChartSVGInner(chart.id);
+            if (!built) continue;
+            maxW = Math.max(maxW, built.width);
+            blocks.push({ title: chart.title, inner: built.inner, w: built.width, h: built.height });
+            totalH += titleH + built.height + spacing;
+        }
+        if (blocks.length === 0) { alert("No charts to export"); return; }
+
+        let y = spacing;
+        const parts = [];
+        parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + maxW + '" height="' + totalH +
+            '" viewBox="0 0 ' + maxW + ' ' + totalH + '" font-family="Arial, Helvetica, sans-serif">');
+        parts.push('<rect x="0" y="0" width="' + maxW + '" height="' + totalH + '" fill="#ffffff"/>');
+        for (const b of blocks) {
+            const xOff = (maxW - b.w) / 2;
+            parts.push('<text x="' + (maxW / 2) + '" y="' + svgNum(y + titleH / 2) +
+                '" text-anchor="middle" font-size="20" font-weight="bold" fill="#1e293b">' +
+                svgEscape(b.title) + '</text>');
+            parts.push('<g transform="translate(' + svgNum(xOff) + ', ' + svgNum(y + titleH) + ')">' +
+                b.inner + '</g>');
+            y += titleH + b.h + spacing;
+        }
+        parts.push('</svg>');
+
+        const blob = new Blob([parts.join('\n')], { type: 'image/svg+xml;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.download = 'all_charts_stacked.svg';
+        a.href = url;
+        a.click();
+        URL.revokeObjectURL(url);
+    }
+
     function attachDragDropListeners() {
         document.querySelectorAll('.chart-card').forEach(card => {
             card.addEventListener('dragover', (e) => { e.preventDefault(); card.classList.add('dragging-over'); });
@@ -1347,7 +1716,7 @@
         try {
             const { xValues, series, isNumericX } = parseCSV(csvText);
             if (series.length === 0) throw new Error("No valid data series found. Make sure you have numeric columns.");
-            Object.values(chartInstances).forEach(ch => { if(ch) ch.destroy(); });
+            Object.values(chartInstances).forEach(ch => { if (ch) ch.destroy(); });
             chartInstances = {};
             availableSeries = [];
             chartsData = [{
@@ -1366,8 +1735,11 @@
             }];
             renderAllCharts();
             renderLibrary();
-            document.getElementById('loadStatus').innerHTML = '✅ Loaded ' + xValues.length + ' rows, ' + series.length + ' series from ' + sourceName + ' (X-axis: ' + (isNumericX ? 'Numeric' : 'Categorical') + ')';
-        } catch(err) { document.getElementById('loadStatus').innerHTML = '❌ Error: ' + err.message; }
+            document.getElementById('loadStatus').innerHTML = '✅ Loaded ' + xValues.length + ' rows, ' + series.length +
+                ' series from ' + sourceName + ' (X-axis: ' + (isNumericX ? 'Numeric' : 'Categorical') + ')';
+        } catch (err) {
+            document.getElementById('loadStatus').innerHTML = '❌ Error: ' + err.message;
+        }
     }
 
     function addNewChart() {
@@ -1388,9 +1760,14 @@
         renderAllCharts();
     }
 
-    function escapeHtml(str) { return String(str).replace(/[&<>]/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;' }[m])); }
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>]/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[m]));
+    }
 
-    document.getElementById('exportAllBtn').addEventListener('click', exportAllChartsStacked);
+    document.getElementById('exportAllBtn').addEventListener('click', () => {
+        if (currentExportFormat() === 'svg') exportAllChartsSVG();
+        else exportAllChartsStacked();
+    });
     document.getElementById('addChartBtn').addEventListener('click', addNewChart);
     document.getElementById('applyGlobalBtn').addEventListener('click', applyGlobalSettings);
 
@@ -1414,7 +1791,7 @@
             const resp = await fetch(url);
             const text = await resp.text();
             loadCSVAndReset(text, url);
-        } catch(err) { alert("Failed to load URL"); }
+        } catch (err) { alert("Failed to load URL"); }
     });
 
     setTimeout(() => { document.getElementById('loadSampleBtn').click(); }, 100);
